@@ -1,5 +1,6 @@
 import React from 'react';
 import {AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig, Easing} from 'remotion';
+import {MgMostlyOk, MgMealFirst, MgProtein, MgStamp, MgQuestion, MgConsult, MgPin, LightSweep} from './mg';
 
 // DS01 「암 환자, 먹으면 안 되는 음식이 따로 있을까요?」 저화질 초안 v3
 // 구성: ① 시작 썸네일 제목(1.5초) ② 본편(한국 어르신·한식 장면, 가운데 자막) ③ 돌담한방병원 소개(병원 사진 6장 + 소개 내레이션) ④ 로고
@@ -81,9 +82,10 @@ const Clip: React.FC<{shot: Shot}> = ({shot}) => {
   const f = useCurrentFrame();
   const len = S(shot.to - shot.from);
   const p = interpolate(f, [0, len], [0, 1], {extrapolateRight: 'clamp'});
-  const fadeIn = interpolate(f, [0, 5], [0, 1], {extrapolateRight: 'clamp'});
+  const fadeIn = interpolate(f, [0, 6], [0, 1], {extrapolateRight: 'clamp'});
+  const slide = interpolate(f, [0, 9], [5, 0], {extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic)});
   return (
-    <AbsoluteFill style={{background: '#000', overflow: 'hidden', opacity: fadeIn}}>
+    <AbsoluteFill style={{background: '#000', overflow: 'hidden', opacity: fadeIn, transform: `translateX(${slide}%)`}}>
       {shot.video ? (
         <OffthreadVideo src={staticFile(`ds01kr/${shot.src}`)} startFrom={S(shot.startAt ?? 0)} muted style={{width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1 + 0.05 * p})`}} />
       ) : (
@@ -168,10 +170,10 @@ export const DS01Kr: React.FC = () => {
     <AbsoluteFill style={{background: '#000'}}>
       <Sequence from={0} durationInFrames={S(TITLE_LEN)}><TitleCard /></Sequence>
       {MAIN.map((sh, i) => (
-        <Sequence key={`m${i}`} from={S(MAIN_OFF + sh.from)} durationInFrames={S(sh.to - sh.from)}><Clip shot={sh} /></Sequence>
+        <Sequence key={`m${i}`} from={S(MAIN_OFF + sh.from)} durationInFrames={S(sh.to - sh.from) + 8}><Clip shot={sh} /></Sequence>
       ))}
       {INTRO.map((sh, i) => (
-        <Sequence key={`i${i}`} from={S(INTRO_FROM + sh.from)} durationInFrames={S(sh.to - sh.from)}><Clip shot={sh} /></Sequence>
+        <Sequence key={`i${i}`} from={S(INTRO_FROM + sh.from)} durationInFrames={S(sh.to - sh.from) + 8}><Clip shot={sh} /></Sequence>
       ))}
       {MAIN_CAPS.map((c, i) => (
         <Sequence key={`mc${i}`} from={S(MAIN_OFF + c.from)} durationInFrames={S(c.to - c.from)}><Caption c={c} /></Sequence>
@@ -179,6 +181,20 @@ export const DS01Kr: React.FC = () => {
       {INTRO_CAPS.map((c, i) => (
         <Sequence key={`ic${i}`} from={S(INTRO_VOICE + c.from)} durationInFrames={S(c.to - c.from)}><Caption c={c} size={80} /></Sequence>
       ))}
+      {/* 모션그래픽(본편 시간 + MAIN_OFF) */}
+      <Sequence from={S(MAIN_OFF + 4.3)} durationInFrames={S(4.8)}><MgMostlyOk /></Sequence>
+      <Sequence from={S(MAIN_OFF + 9.3)} durationInFrames={S(3.9)}><MgMealFirst /></Sequence>
+      <Sequence from={S(MAIN_OFF + 13.4)} durationInFrames={S(4.2)}><MgProtein /></Sequence>
+      <Sequence from={S(MAIN_OFF + 17.9)} durationInFrames={S(2.4)}><MgStamp kind="raw" /></Sequence>
+      <Sequence from={S(MAIN_OFF + 20.5)} durationInFrames={S(2.4)}><MgStamp kind="raw" /></Sequence>
+      <Sequence from={S(MAIN_OFF + 23.1)} durationInFrames={S(2.8)}><MgStamp kind="cooked" /></Sequence>
+      <Sequence from={S(MAIN_OFF + 26.1)} durationInFrames={S(2.8)}><MgQuestion /></Sequence>
+      <Sequence from={S(MAIN_OFF + 29.1)} durationInFrames={S(3.6)}><MgConsult /></Sequence>
+      <Sequence from={S(INTRO_FROM + 0.1)} durationInFrames={S(2.3)}><MgPin /></Sequence>
+      {/* 구간 전환 빛 */}
+      <Sequence from={S(TITLE_LEN - 0.25)} durationInFrames={S(0.5)}><LightSweep len={S(0.5)} /></Sequence>
+      <Sequence from={S(INTRO_FROM - 0.25)} durationInFrames={S(0.5)}><LightSweep len={S(0.5)} /></Sequence>
+      <Sequence from={S(LOGO_FROM - 0.25)} durationInFrames={S(0.5)}><LightSweep len={S(0.5)} /></Sequence>
       <Sequence from={0} durationInFrames={S(LOGO_FROM)}><TopLogo /></Sequence>
       <Sequence from={S(LOGO_FROM)} durationInFrames={S(LOGO_LEN)}><LogoEnd /></Sequence>
       <Sequence from={S(MAIN_OFF)}><Audio src={staticFile('ds01kr/narration_trim.mp3')} /></Sequence>
