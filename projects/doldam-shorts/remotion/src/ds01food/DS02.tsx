@@ -21,7 +21,7 @@ export const TOTAL = LOGO_FROM + LOGO_LEN;
 export const DURATION = S(TOTAL);
 
 type Move = 'in' | 'out' | 'left' | 'right' | 'up';
-type Shot = {src: string; from: number; to: number; move?: Move};
+type Shot = {src: string; from: number; to: number; move?: Move; fit?: 'contain'};
 type Cap = {text: string[]; from: number; to: number};
 
 // 본편(시간은 내레이션 기준 — Adam Stone, WhisperX 문장 시작)
@@ -47,7 +47,7 @@ const INTRO: Shot[] = [
   {src: 'ds01kr/doldam/hm-exterior-front-2400.jpg', from: 2.5, to: 5.0, move: 'in'},
   {src: 'ds01kr/doldam/hm-entrance-stone-1400.jpg', from: 5.0, to: 7.5, move: 'left'},
   {src: 'ds01kr/doldam/room-ward-mountain-1400.jpg', from: 7.5, to: 10.0, move: 'in'},
-  {src: 'ds01kr/doldam/meal-01-1400.jpg', from: 10.0, to: 12.5, move: 'out'},
+  {src: 'ds01kr/doldam/meal-01-1400.jpg', from: 10.0, to: 12.5, move: 'out', fit: 'contain'},
   {src: 'ds01kr/doldam/hm-forest-stairs-1400.jpg', from: 12.5, to: 15.0, move: 'up'},
 ];
 const INTRO_CAPS: Cap[] = [
@@ -77,7 +77,16 @@ const Clip: React.FC<{shot: Shot}> = ({shot}) => {
   const slide = interpolate(f, [0, 9], [5, 0], {extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic)});
   return (
     <AbsoluteFill style={{background: '#000', overflow: 'hidden', opacity: fadeIn, transform: `translateX(${slide}%)`}}>
-      <Img src={staticFile(shot.src)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: kb(shot.move ?? 'in', p)}} />
+      {shot.fit === 'contain' ? (
+        <>
+          <Img src={staticFile(shot.src)} style={{width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(28px) brightness(0.7)', transform: 'scale(1.15)'}} />
+          <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center'}}>
+            <Img src={staticFile(shot.src)} style={{width: '100%', objectFit: 'contain', transform: `scale(${1.0 + 0.04 * p})`, boxShadow: '0 20px 60px rgba(0,0,0,0.45)'}} />
+          </AbsoluteFill>
+        </>
+      ) : (
+        <Img src={staticFile(shot.src)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: kb(shot.move ?? 'in', p)}} />
+      )}
       <AbsoluteFill style={{background: 'radial-gradient(ellipse 95% 38% at 50% 50%, rgba(0,0,0,0.45), rgba(0,0,0,0.06) 72%)'}} />
     </AbsoluteFill>
   );
@@ -92,10 +101,18 @@ const Caption: React.FC<{c: Cap; size?: number}> = ({c, size = 86}) => {
       <div style={{textAlign: 'center', fontFamily: 'Pretendard', fontWeight: 900, color: '#fff', fontSize: size, lineHeight: 1.22, letterSpacing: -2,
         WebkitTextStroke: '3px rgba(0,0,0,0.85)', paintOrder: 'stroke fill', textShadow: '0 6px 24px rgba(0,0,0,0.55)',
         opacity: s, transform: `translateY(${interpolate(s, [0, 1], [28, 0])}px) scale(${interpolate(s, [0, 1], [0.96, 1])})`}}>
-        {c.text.map((l, i) => <div key={i}>{line(l)}</div>)}
+        {c.text.map((l, i) => <div key={i} style={{fontSize: fitSize(l, size), whiteSpace: 'nowrap'}}>{line(l)}</div>)}
       </div>
     </AbsoluteFill>
   );
+};
+
+// 한 줄이 화면 안(약 920px)에 들어가도록 글자 크기 자동 조절 — 한글 1자≈1em, 공백·기호≈0.35em
+const fitSize = (s: string, base: number, maxW = 920) => {
+  const plain = s.replace(/[\[\]]/g, '');
+  let em = 0;
+  for (const ch of plain) em += /[\s·,.→?!]/.test(ch) ? 0.35 : /[A-Za-z0-9]/.test(ch) ? 0.6 : 1.0;
+  return Math.min(base, Math.floor(maxW / Math.max(em, 1)));
 };
 
 const TitleCard: React.FC = () => {

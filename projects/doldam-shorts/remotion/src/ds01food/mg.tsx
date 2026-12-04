@@ -13,9 +13,21 @@ const useEnter = (delay = 0, damping = 12) => {
   return spring({frame: f - delay, fps, config: {damping, stiffness: 170}});
 };
 
-const Pill: React.FC<{children: React.ReactNode; bg: string; color?: string; size?: number}> = ({children, bg, color = '#fff', size = 74}) => (
-  <div style={{display: 'flex', alignItems: 'center', gap: 20, background: bg, color, borderRadius: 999, padding: '22px 46px', fontFamily: 'Pretendard', fontWeight: 900, fontSize: size, letterSpacing: -1, boxShadow: '0 10px 30px rgba(0,0,0,0.35)', whiteSpace: 'nowrap'}}>{children}</div>
-);
+// 배지: 화면 폭(약 960px)을 넘지 않도록 글자 크기 자동 축소
+const textEm = (n: React.ReactNode): number => {
+  let em = 0;
+  React.Children.forEach(n, (c) => {
+    if (typeof c === 'string') for (const ch of c) em += /[\s·,.→?!]/.test(ch) ? 0.35 : 1.0;
+    else if (c) em += 1.3; // 아이콘
+  });
+  return em;
+};
+const Pill: React.FC<{children: React.ReactNode; bg: string; color?: string; size?: number}> = ({children, bg, color = '#fff', size = 74}) => {
+  const fs = Math.min(size, Math.floor(860 / Math.max(textEm(children), 1)));
+  return (
+    <div style={{display: 'flex', alignItems: 'center', gap: 20 * (fs / size), background: bg, color, borderRadius: 999, padding: `${Math.round(22 * fs / size)}px ${Math.round(46 * fs / size)}px`, fontFamily: 'Pretendard', fontWeight: 900, fontSize: fs, letterSpacing: -1, boxShadow: '0 10px 30px rgba(0,0,0,0.35)', whiteSpace: 'nowrap', maxWidth: 1000}}>{children}</div>
+  );
+};
 
 const IconCheck: React.FC<{size?: number; color?: string}> = ({size = 84, color = '#fff'}) => (
   <svg width={size} height={size} viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="none" stroke={color} strokeWidth="6" /><path d="M18 33 L28 43 L47 22" stroke={color} strokeWidth="7" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
