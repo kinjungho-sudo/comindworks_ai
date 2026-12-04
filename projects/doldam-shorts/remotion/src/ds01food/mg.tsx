@@ -166,3 +166,37 @@ export const LightSweep: React.FC<{len: number}> = ({len}) => {
     <AbsoluteFill style={{pointerEvents: 'none', opacity: o, background: `linear-gradient(105deg, transparent ${x - 30}%, rgba(255,255,255,0.9) ${x}%, transparent ${x + 30}%)`}} />
   );
 };
+
+// 범용 라벨(아이콘 선택)
+export const MgLabel: React.FC<{text: string; tone?: 'green' | 'dark' | 'yellow'; icon?: 'check' | 'clock' | 'none'}> = ({text, tone = 'green', icon = 'check'}) => {
+  const s = useEnter(6);
+  const bg = tone === 'green' ? GREEN : tone === 'dark' ? '#2A5D44' : YELLOW;
+  const color = tone === 'yellow' ? '#1A1C1A' : '#fff';
+  return (
+    <Center>
+      <div style={{opacity: s, transform: `scale(${interpolate(s, [0, 1], [0.6, 1])})`}}>
+        <Pill bg={bg} color={color}>{icon === 'check' && <IconCheck color={color} />}{icon === 'clock' && <IconClock color={color} />}{text}</Pill>
+      </div>
+    </Center>
+  );
+};
+
+// 비교 카드: 한의원 / 한방병원 (step 1: 왼쪽만, step 2: 오른쪽 강조)
+export const MgCompare: React.FC<{step: 1 | 2}> = ({step}) => {
+  const l = useEnter(step === 1 ? 6 : 0);
+  const r = useEnter(8);
+  const Card: React.FC<{title: string; sub: string; on: boolean; s: number; from: number}> = ({title, sub, on, s, from}) => (
+    <div style={{width: 430, opacity: s, transform: `translateX(${(1 - s) * from}px)`, background: on ? '#fff' : 'rgba(255,255,255,0.72)', borderRadius: 34, padding: '26px 24px', textAlign: 'center', boxShadow: '0 10px 30px rgba(0,0,0,0.35)', border: on ? `6px solid ${GREEN}` : '6px solid transparent'}}>
+      <div style={{fontFamily: 'Pretendard', fontWeight: 900, fontSize: 64, color: '#1A1C1A', letterSpacing: -1}}>{title}</div>
+      <div style={{marginTop: 8, fontFamily: 'Pretendard', fontWeight: 800, fontSize: 46, color: on ? GREEN : '#4A4F4B'}}>{sub}</div>
+    </div>
+  );
+  return (
+    <Center y={MG_TOP - 20}>
+      <div style={{display: 'flex', gap: 28}}>
+        <Card title="한의원" sub="외래 진료 중심" on={step === 1} s={step === 1 ? l : 1} from={-80} />
+        {step === 2 && <Card title="한방병원" sub="입원 가능" on s={r} from={80} />}
+      </div>
+    </Center>
+  );
+};
