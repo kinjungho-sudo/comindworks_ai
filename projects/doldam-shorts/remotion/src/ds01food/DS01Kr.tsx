@@ -82,6 +82,29 @@ const Caption: React.FC<{c: (typeof CAPS)[number]}> = ({c}) => {
   );
 };
 
+// 왼쪽 위 질문(첫 질문 자막이 끝나면 위로 올라와 끝까지 유지)
+const TopQuestion: React.FC = () => {
+  const f = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const s = spring({frame: f, fps, config: {damping: 18, stiffness: 120}});
+  return (
+    <div style={{position: 'absolute', left: 44, top: 250, maxWidth: 640, padding: '18px 26px', borderRadius: 26, background: 'rgba(0,0,0,0.55)',
+      opacity: s, transform: `translateY(${interpolate(s, [0, 1], [60, 0])}px)`,
+      fontFamily: 'Pretendard', fontWeight: 800, fontSize: 48, lineHeight: 1.28, letterSpacing: -1.5, color: '#fff', whiteSpace: 'nowrap'}}>
+      <div>암 환자,</div>
+      <div>먹으면 안 되는 음식이</div>
+      <div><span style={{color: YELLOW}}>따로 있을까요?</span></div>
+    </div>
+  );
+};
+
+// 오른쪽 위 로고(흰 알약 바탕)
+const TopLogo: React.FC = () => (
+  <div style={{position: 'absolute', right: 40, top: 258, padding: '14px 22px', borderRadius: 40, background: 'rgba(255,255,255,0.9)', boxShadow: '0 4px 16px rgba(0,0,0,0.18)'}}>
+    <Img src={staticFile('ds01kr/logo.svg')} style={{width: 250, display: 'block'}} />
+  </div>
+);
+
 const EndCard: React.FC = () => {
   const f = useCurrentFrame();
   const a = interpolate(f, [12, 30], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic)});
@@ -116,6 +139,12 @@ export const DS01Kr: React.FC = () => {
           <Caption c={c} />
         </Sequence>
       ))}
+      <Sequence from={S(4.0)} durationInFrames={S(END_FROM - 4.0)}>
+        <TopQuestion />
+      </Sequence>
+      <Sequence from={0} durationInFrames={S(END_FROM)}>
+        <TopLogo />
+      </Sequence>
       <Sequence from={S(END_FROM)} durationInFrames={S(TOTAL - END_FROM)}>
         <EndCard />
       </Sequence>
