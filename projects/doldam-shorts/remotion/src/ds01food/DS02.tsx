@@ -14,7 +14,7 @@ const MAIN_OFF = TITLE_LEN;
 const MAIN_END = MAIN_OFF + 31.42;
 const INTRO_FROM = MAIN_END + 0.4;
 const INTRO_VOICE = INTRO_FROM + 0.2;
-const INTRO_LEN = 15.0;
+const INTRO_LEN = 15.6;
 const LOGO_FROM = INTRO_FROM + INTRO_LEN;
 const LOGO_LEN = 3.0;
 export const TOTAL = LOGO_FROM + LOGO_LEN;
@@ -43,17 +43,17 @@ const MAIN_CAPS: Cap[] = [
 ];
 
 const INTRO: Shot[] = [
-  {src: 'ds01kr/doldam/hm-forest-overview-2400.jpg', from: 0.0, to: 2.5, move: 'right'},
-  {src: 'ds01kr/doldam/hm-exterior-front-2400.jpg', from: 2.5, to: 5.0, move: 'in'},
-  {src: 'ds01kr/doldam/hm-entrance-stone-1400.jpg', from: 5.0, to: 7.5, move: 'left'},
-  {src: 'ds01kr/doldam/room-ward-mountain-1400.jpg', from: 7.5, to: 10.0, move: 'in'},
-  {src: 'ds01kr/doldam/meal-01-1400.jpg', from: 10.0, to: 12.5, move: 'out', fit: 'contain'},
-  {src: 'ds01kr/doldam/hm-forest-stairs-1400.jpg', from: 12.5, to: 15.0, move: 'up'},
+  {src: 'ds01kr/doldam/hm-forest-overview-2400.jpg', from: 0.0, to: 2.6, move: 'right'},
+  {src: 'ds01kr/doldam/hm-exterior-front-2400.jpg', from: 2.6, to: 5.2, move: 'in'},
+  {src: 'ds01kr/doldam/hm-entrance-stone-1400.jpg', from: 5.2, to: 7.8, move: 'left'},
+  {src: 'ds01kr/doldam/room-ward-mountain-1400.jpg', from: 7.8, to: 10.4, move: 'in'},
+  {src: 'ds01kr/doldam/meal-01-1400.jpg', from: 10.4, to: 13.0, move: 'out', fit: 'contain'},
+  {src: 'ds01kr/doldam/hm-forest-stairs-1400.jpg', from: 13.0, to: 15.6, move: 'up'},
 ];
 const INTRO_CAPS: Cap[] = [
-  {text: ['경남 양산 · 대운산 자락', '[돌담한방병원]'], from: 0.0, to: 4.4},
-  {text: ['수술·항암·방사선 치료는', '다니시던 병원에서 [그대로]'], from: 4.4, to: 9.3},
-  {text: ['그 사이 식사·체력·통증 관리', '[곁에서 함께] 돕습니다'], from: 9.3, to: 14.4},
+  {text: ['경남 양산 · 대운산 자락', '[돌담한방병원]'], from: 0.0, to: 5.5},
+  {text: ['수술·항암·방사선 치료는', '다니시던 병원에서 [그대로]'], from: 5.5, to: 10.0},
+  {text: ['그 사이 식사·체력·통증 관리', '[곁에서 함께] 돕습니다'], from: 10.0, to: 14.9},
 ];
 
 const line = (s: string) =>
@@ -195,7 +195,7 @@ export const DS02: React.FC = () => {
       <Sequence from={0} durationInFrames={S(LOGO_FROM)}><TopLogo /></Sequence>
       <Sequence from={S(LOGO_FROM)} durationInFrames={S(LOGO_LEN)}><LogoEnd /></Sequence>
       <Sequence from={S(MAIN_OFF)}><Audio src={staticFile('ds02/narration_trim.mp3')} /></Sequence>
-      <Sequence from={S(INTRO_VOICE)}><Audio src={staticFile('ds01kr/intro_trim.mp3')} /></Sequence>
+      <Sequence from={S(INTRO_VOICE)}><Audio src={staticFile('ds02/intro_trim.mp3')} /></Sequence>
       <Audio src={staticFile('ds01kr/music.mp3')} volume={() => musicVol} />
     </AbsoluteFill>
   );
