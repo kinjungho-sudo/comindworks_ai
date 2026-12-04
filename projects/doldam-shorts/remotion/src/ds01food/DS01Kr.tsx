@@ -94,7 +94,7 @@ const EndCard: React.FC = () => {
         <Img src={staticFile('ds01kr/logo.svg')} style={{width: 660, transform: `translateY(${(1 - a) * 20}px)`}} />
         <div style={{fontFamily: 'Pretendard', fontWeight: 700, fontSize: 42, color: '#2A5D44'}}>양산 · 대운산 자락 암재활 한방병원</div>
         <div style={{position: 'absolute', bottom: 360, left: 110, right: 170, textAlign: 'center', fontFamily: 'Pretendard', fontWeight: 500, fontSize: 26, lineHeight: 1.5, color: '#4A4F4B'}}>
-          일반 정보이며 진료 상담이 아닙니다. 몸 상태는 사람마다 다르니 식사는 담당 의료진과 상의하세요. · AI 음성 · AI 생성 이미지
+          일반 정보이며 진료 상담이 아닙니다. 몸 상태는 사람마다 다르니 식사는 담당 의료진과 상의하세요.
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
@@ -119,7 +119,7 @@ export const DS01Kr: React.FC = () => {
       <Sequence from={S(END_FROM)} durationInFrames={S(TOTAL - END_FROM)}>
         <EndCard />
       </Sequence>
-      <Audio src={staticFile('ds01kr/narration.mp3')} />
+      <Audio src={staticFile('ds01kr/narration_trim.mp3')} />
       <Audio src={staticFile('ds01kr/music.mp3')} volume={() => musicVol} />
     </AbsoluteFill>
   );
