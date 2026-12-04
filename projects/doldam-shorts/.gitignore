@@ -1,0 +1,9 @@
+# 원본·렌더 영상은 용량이 커서 git에 넣지 않는다 (맥미니 로컬 보관)
+*.mp4
+*.mov
+*.m4a
+*.wav
+output/
+assets/music/*
+!assets/music/README.md
+.env
