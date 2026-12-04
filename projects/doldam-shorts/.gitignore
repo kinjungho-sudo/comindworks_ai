@@ -7,3 +7,5 @@ output/
 assets/music/*
 !assets/music/README.md
 .env
+# 드리미나 원본 이미지(장당 약 5MB)는 git 제외 — 맥미니 로컬 보관, 캔버스에도 있음
+episodes/*/storyboard/ai/
