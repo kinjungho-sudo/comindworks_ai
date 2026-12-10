@@ -136,6 +136,8 @@ export class Listener {
   onFinal: ((t: FinalTurn) => void) | null = null;
   onLevel: ((rms: number) => void) | null = null;
   onState: ((s: ListenState) => void) | null = null;
+  onLink: ((ok: boolean) => void) | null = null;
+  private closed = false;
 
   constructor(private mic: MicEngine, private tokenBody: () => Record<string, string | undefined>) {
     mic.onChunk = (pcm) => this.chunk(pcm);
@@ -143,6 +145,9 @@ export class Listener {
 
   // (예전 호환) 일시정지는 더 이상 쓰지 않는다 — 통역 음성 중에도 계속 듣는다.
   pause(_reason: string, _on: boolean) {}
+  // "통역 음성 중 듣기 멈춤" 옵션을 켠 기기에서만 쓴다 (스피커 소리가 심하게 새는 기기용)
+  private held = false;
+  hold(on: boolean) { this.held = on; if (on && this.speaking) this.finish(); }
   setMuted(m: boolean) { this.muted = m; if (m && this.speaking) this.finish(); this.emit(); }
   get current(): ListenState { return this.muted ? "off" : this.speaking ? "speech" : this.turns.some((t) => t.committed && !t.done) ? "finalizing" : "idle"; }
   private emit() { this.onState?.(this.current); }
@@ -166,9 +171,22 @@ export class Listener {
         ws.onclose = () => {
           if (this.ws !== ws) return;
           this.ws = null;
-          // 연결이 끊기면 아직 결과를 못 받은 발화는 지금까지 받은 글자로 마무리 (말은 버리지 않는다)
-          for (const t of this.turns) if (t.committed && !t.done) this.complete(t, t.text);
+          // 끊긴 연결로 보낸 소리는 사라진다. 아직 결과를 못 받은 발화(마무리 대기 + 말하는 중)는
+          // 녹음 조각을 순서대로 다시 보낼 준비를 해 둔다 → 다시 연결되면 그대로 받아쓴다 (말은 버리지 않는다)
+          const pending = this.turns.filter((t) => !t.done);
+          this.outbox = [];
+          for (const t of pending) {
+            t.itemId = undefined;
+            t.text = "";
+            for (const c of t.chunks) this.outbox.push(JSON.stringify({ type: "input_audio_buffer.append", audio: b64(c) }));
+            if (t.committed) this.outbox.push(JSON.stringify({ type: "input_audio_buffer.commit" }));
+          }
+          this.onLink?.(false);
+          // 다음 말을 기다리지 않고 바로 다시 연결한다 (인터넷이 끊겼으면 될 때까지 재시도)
+          const retry = (ms: number) => setTimeout(async () => { if (this.closed || this.ws) return; if (!(await this.connect())) retry(Math.min(ms * 2, 8000)); }, ms);
+          if (!this.closed) retry(800);
         };
+        this.onLink?.(true);
         this.ws = ws;
         for (const m of this.outbox) ws.send(m);
         this.outbox = [];
@@ -182,7 +200,11 @@ export class Listener {
   private send(obj: unknown) {
     const s = JSON.stringify(obj);
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(s);
-    else { this.outbox.push(s); if (this.outbox.length > 900) this.outbox.splice(0, this.outbox.length - 900); void this.connect(); }
+    else {
+      this.outbox.push(s);
+      if (this.outbox.length > 1800) this.outbox.splice(0, this.outbox.length - 1800); // 약 3분 분량
+      void this.connect();
+    }
   }
 
   // 서버가 준 item_id 를 발화에 연결한다. 처음 보는 item_id 는 아직 번호가 없는 가장 오래된 발화의 것이다.
@@ -222,7 +244,7 @@ export class Listener {
   private chunk(pcm: Int16Array) {
     const rms = rmsOf(pcm);
     this.onLevel?.(rms);
-    if (this.muted) { this.pre = []; this.voiceRun = 0; return; }
+    if (this.muted || this.held) { this.pre = []; this.voiceRun = 0; return; }
     const now = performance.now();
     const voice = rms > Math.max(0.014, this.noise * 2.6);
     if (this.speaking && this.cur) {
@@ -231,6 +253,8 @@ export class Listener {
       if (voice) { this.lastVoice = now; this.cur.voicedMs += 100; this.quietSince = 0; }
       else if (!this.quietSince) this.quietSince = now;
       const long = now - this.cur.started;
+      const sentenceEnd = /[.?!。？！؟]\s*$/.test(this.cur.text.trim());
+      if (sentenceEnd && now - this.lastVoice > 350) { this.finish(); return; }
       // 0.7초 조용하면 문장 끝. 길게 이어 말하면 12초 넘어 0.3초 쉬는 곳, 또는 20초에서 나눠 통역을 앞당긴다(소리는 끊기지 않는다).
       if (now - this.lastVoice > 700 || (long > 12_000 && this.quietSince && now - this.quietSince > 300) || long > 20_000) {
         const continuing = voice || now - this.lastVoice < 300;
@@ -267,12 +291,21 @@ export class Listener {
     t.committed = true;
     this.send({ type: "input_audio_buffer.commit" });
     this.onCommit?.(t.id, t.text);
-    t.timer = setTimeout(() => { if (!t.done) this.complete(t, t.text.trim()); }, 9000);
+    const due = Date.now() + 90_000;
+    const wait = () => {
+      t.timer = setTimeout(() => {
+        if (t.done) return;
+        const linked = !!this.ws && this.ws.readyState === WebSocket.OPEN;
+        if (!linked && Date.now() < due) { wait(); return; } // 다시 연결될 때까지 기다린다
+        this.complete(t, t.text.trim());
+      }, 9000);
+    };
+    wait();
     this.emit();
   }
 
   reconnect() { try { this.ws?.close(); } catch {} this.ws = null; void this.connect(); }
-  close() { try { this.ws?.close(); } catch {} this.ws = null; }
+  close() { this.closed = true; try { this.ws?.close(); } catch {} this.ws = null; }
 }
 
 export function toWav(chunks: Int16Array[], rate = RATE): Blob {
@@ -290,12 +323,77 @@ export function toWav(chunks: Int16Array[], rate = RATE): Blob {
 }
 
 // 받는 즉시 재생하는 PCM 플레이어. 같은 문장을 다시 들을 때는 저장해 둔 소리를 쓴다.
+// 통역 음성을 "통화 경로"(WebRTC 루프백)로 재생한다.
+// 브라우저의 에코 제거기는 통화로 들어온 소리를 기준 신호로 알고 마이크 입력에서 지운다. 그래서 기기 스피커의 통역 음성이 다시 받아써지는 일이 크게 줄어든다.
+// 루프백을 못 만드는 브라우저면 예전처럼 바로 스피커로 낸다.
+class OutputRoute {
+  out: GainNode;
+  private pcs: RTCPeerConnection[] = [];
+  private el: HTMLAudioElement | null = null;
+  viaCall = false;
+  constructor(public ctx: AudioContext) {
+    this.out = ctx.createGain();
+    this.out.connect(ctx.destination); // 루프백이 준비되기 전까지는 바로 재생
+    void this.loopback();
+  }
+  private async loopback() {
+    try {
+      if (typeof RTCPeerConnection === "undefined") return;
+      const dest = this.ctx.createMediaStreamDestination();
+      const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+      this.pcs = [a, b];
+      a.onicecandidate = (e) => { if (e.candidate) void b.addIceCandidate(e.candidate).catch(() => {}); };
+      b.onicecandidate = (e) => { if (e.candidate) void a.addIceCandidate(e.candidate).catch(() => {}); };
+      const got = new Promise<MediaStream>((res) => { b.ontrack = (e) => res(e.streams[0] ?? new MediaStream([e.track])); });
+      for (const t of dest.stream.getAudioTracks()) a.addTrack(t, dest.stream);
+      const offer = await a.createOffer(); await a.setLocalDescription(offer); await b.setRemoteDescription(offer);
+      const answer = await b.createAnswer(); await b.setLocalDescription(answer); await a.setRemoteDescription(answer);
+      const stream = await Promise.race([got, new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
+      if (!stream) throw new Error("loopback timeout");
+      const el = new Audio();
+      el.autoplay = true;
+      (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      el.srcObject = stream;
+      await el.play();
+      this.el = el;
+      // 경로 전환: 이제부터 통화 경로로만 낸다
+      this.out.disconnect();
+      this.out.connect(dest);
+      this.viaCall = true;
+    } catch {
+      this.close(false);
+    }
+  }
+  close(all = true) {
+    for (const pc of this.pcs) { try { pc.close(); } catch {} }
+    this.pcs = [];
+    if (this.el) { this.el.pause(); this.el.srcObject = null; this.el = null; }
+    if (all) { try { this.out.disconnect(); } catch {} }
+  }
+}
+
 export class PcmPlayer {
   private sources: AudioBufferSourceNode[] = [];
   private abort: AbortController | null = null;
   private cache = new Map<string, Float32Array[]>();
   private token = 0;
+  private route: OutputRoute | null = null;
+  playing = false;
   constructor(private getCtx: () => AudioContext | null) {}
+
+  private routeFor(ctx: AudioContext) {
+    if (!this.route || this.route.ctx !== ctx) { this.route?.close(); this.route = new OutputRoute(ctx); }
+    return this.route;
+  }
+  // 통화 경로(에코 제거)로 재생 중인지
+  get echoSafe() { return !!this.route?.viaCall; }
+  // 사람이 말하기 시작하면 통역 음성을 줄인다(끼어들기)
+  duck(on: boolean) {
+    const r = this.route;
+    if (!r) return;
+    r.out.gain.setTargetAtTime(on ? 0.3 : 1, r.ctx.currentTime, 0.08);
+  }
+  warm() { const ctx = this.getCtx(); if (ctx) this.routeFor(ctx); }
 
   stop() {
     this.token++;
@@ -303,6 +401,7 @@ export class PcmPlayer {
     this.abort = null;
     for (const s of this.sources) { try { s.stop(); } catch {} }
     this.sources = [];
+    this.playing = false;
   }
 
   async play(key: string, text: string, lang: string): Promise<boolean> {
@@ -310,7 +409,9 @@ export class PcmPlayer {
     const ctx = this.getCtx();
     if (!ctx) return false;
     await ctx.resume().catch(() => {});
+    const route = this.routeFor(ctx);
     const my = ++this.token;
+    this.playing = true;
     let next = ctx.currentTime + 0.06;
     let last: AudioBufferSourceNode | null = null;
     const schedule = (f: Float32Array) => {
@@ -318,7 +419,7 @@ export class PcmPlayer {
       const b = ctx.createBuffer(1, f.length, RATE);
       b.copyToChannel(f as Float32Array<ArrayBuffer>, 0);
       const s = ctx.createBufferSource();
-      s.buffer = b; s.connect(ctx.destination);
+      s.buffer = b; s.connect(route.out);
       next = Math.max(next, ctx.currentTime + 0.02);
       s.start(next); next += b.duration;
       this.sources.push(s); last = s;
@@ -331,7 +432,7 @@ export class PcmPlayer {
       const parts: Float32Array[] = [];
       try {
         const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }), signal: ac.signal });
-        if (!r.ok || !r.body) return false;
+        if (!r.ok || !r.body) { this.playing = false; return false; }
         const rd = r.body.getReader();
         let carry: Uint8Array | null = null;
         for (;;) {
@@ -347,15 +448,17 @@ export class PcmPlayer {
         }
         if (my === this.token) this.cache.set(key, parts);
         if (this.cache.size > 60) this.cache.delete(this.cache.keys().next().value!);
-      } catch { return false; }
+      } catch { if (my === this.token) this.playing = false; return false; }
     }
     if (my !== this.token) return false;
     const end = last as AudioBufferSourceNode | null;
-    if (!end) return true;
-    return new Promise((res) => {
+    if (!end) { this.playing = false; return true; }
+    const ok = await new Promise<boolean>((res) => {
       end.onended = () => res(my === this.token);
-      // 끝 이벤트가 안 오는 기기 대비
-      setTimeout(() => res(my === this.token), (next - ctx.currentTime) * 1000 + 800);
+      // 끝 이벤트가 안 오는 기기 대비 (+ 통화 경로 지연 0.3초)
+      setTimeout(() => res(my === this.token), (next - ctx.currentTime) * 1000 + 1100);
     });
+    if (my === this.token) this.playing = false;
+    return ok;
   }
 }

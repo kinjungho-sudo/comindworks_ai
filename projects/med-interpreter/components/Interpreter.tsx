@@ -142,7 +142,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [roomOk, setRoomOk] = useState(false);
   const [peerAt, setPeerAt] = useState(0);
-  const [sheet, setSheet] = useState<null | "connect" | "phrases" | "keyboard" | "lang" | "menu" | "human" | "cards" | "summary" | "mics">(null);
+  const [sheet, setSheet] = useState<null | "connect" | "phrases" | "keyboard" | "lang" | "menu" | "human" | "cards" | "summary" | "mics" | "echo">(null);
   const [now, setNow] = useState(Date.now());
   const [cards, setCards] = useState<Card[]>([]);
   const [shown, setShown] = useState<Shown>(null);
@@ -150,6 +150,12 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   const [humanNotice, setHumanNotice] = useState(false); // 손님 화면: "통역사 연결 중" 안내
   const [humanAsked, setHumanAsked] = useState(false);   // 데스크: 손님이 사람 통역을 요청함
   const [riskDismissed, setRiskDismissed] = useState<string | null>(null);
+  const [halfDuplex, setHalfDuplex] = useState(() => store.get("mb.halfDuplex") === "1"); // 통역 음성 중 듣기 멈춤 (기기별)
+  const [sttOk, setSttOk] = useState(true);
+  const [online, setOnline] = useState(true);
+  const [echoTest, setEchoTest] = useState<null | { phase: "running" } | { phase: "done"; leaked: boolean; heard: string; other: string; peak: number; viaCall: boolean }>(null);
+  const echoRef = useRef<{ on: boolean; heard: string[]; peak: number }>({ on: false, heard: [], peak: 0 });
+  const echoUntil = useRef(0);
 
   const dev = useRef(uid().slice(0, 8));
   const ears = useRef<Ear[]>([]);
@@ -179,6 +185,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   const pauseAll = useCallback((reason: string, on: boolean) => { for (const e of ears.current) e.l.pause(reason, on); }, []);
   const anyTalking = () => ears.current.some((e) => e.l.current === "speech" || e.l.current === "finalizing");
   const refreshListen = useCallback(() => {
+    player.current?.duck(ears.current.some((e) => e.l.current === "speech") && !!player.current?.playing);
     const st = ears.current.map((e) => e.l.current);
     setListen(st.includes("speech") ? "speech" : st.includes("finalizing") ? "finalizing" : st[0] ?? "off");
   }, []);
@@ -241,18 +248,21 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
     ttsBusy.current = true;
     while (ttsQueue.current.length) {
       // 이 기기 앞 사람이 말하는 중이면 끝날 때까지 기다린다 (말을 끊지 않게, 최대 15초)
-      for (let w = 0; w < 40 && anyTalking(); w++) await new Promise((r) => setTimeout(r, 150));
+      for (let w = 0; w < 20 && anyTalking(); w++) await new Promise((r) => setTimeout(r, 150));
       const m = ttsQueue.current.shift();
       if (!m) break;
       setSpeakingId(m.id);
       room.current?.send("tts", { dev: dev.current, on: true });
       recent.current.push({ text: m.tgt, at: Date.now() });
+      player.current?.duck(anyTalking());
+      if (halfDuplex) for (const e of ears.current) e.l.hold(true);
       await player.current?.play(m.id + m.tgt.length, m.tgt, m.tgtLang);
+      if (halfDuplex) { await new Promise((r) => setTimeout(r, 250)); for (const e of ears.current) e.l.hold(false); }
       room.current?.send("tts", { dev: dev.current, on: false });
       setSpeakingId(null);
     }
     ttsBusy.current = false;
-  }, [pauseAll]);
+  }, [halfDuplex]);
 
   const speak = useCallback((m: Msg, force = false) => {
     if (!force && !wantsAudio(m)) return;
@@ -356,24 +366,28 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
 
   // 한 발화 안에 한국어와 외국어가 섞여 있으면 언어별로 나눈다 (MRI·CT 같은 짧은 영어 단어는 한국어 문장에 둔다)
   const splitByLang = (text: string): { lang: Lang; text: string }[] => {
-    const toks = text.split(/\s+/).filter(Boolean);
-    const runs: { side: "ko" | "fx"; words: string[] }[] = [];
-    for (const w of toks) {
-      const side: "ko" | "fx" | "n" = /[\uac00-\ud7a3]/.test(w) ? "ko" : /[\p{L}]/u.test(w) ? "fx" : "n";
+    // 글자 종류: 한글 / 라틴 / 한자·가나 / 키릴 / 태국 / 아랍. 종류가 바뀌는 곳에서 나눈다.
+    type Side = "ko" | "latin" | "cjk" | "cyr" | "thai" | "arab" | "n";
+    const sideOf = (w: string): Side => /[\uac00-\ud7a3]/.test(w) ? "ko" : /[\u3040-\u30ff\u4e00-\u9fff]/.test(w) ? "cjk" : /[\u0400-\u04ff]/.test(w) ? "cyr" : /[\u0e00-\u0e7f]/.test(w) ? "thai" : /[\u0600-\u06ff]/.test(w) ? "arab" : /\p{L}/u.test(w) ? "latin" : "n";
+    // 띄어쓰기가 없는 중국어·일본어가 다른 글자와 붙어 있어도 나뉘도록, 글자 종류가 바뀌는 곳에 공백을 넣는다
+    const spaced = text.replace(/([\u3040-\u30ff\u4e00-\u9fff\u3000-\u303f\uff01-\uff1f]+)/g, " $1 ");
+    const runs: { side: Exclude<Side, "n">; words: string[] }[] = [];
+    for (const w of spaced.split(/\s+/).filter(Boolean)) {
+      const side = sideOf(w);
       const last = runs[runs.length - 1];
-      if (side === "n" || (last && last.side === side)) { if (last) last.words.push(w); else runs.push({ side: "fx", words: [w] }); }
+      if (side === "n" || (last && last.side === side)) { if (last) last.words.push(w); else runs.push({ side: "latin", words: [w] }); }
       else runs.push({ side, words: [w] });
     }
-    // 한국어 사이에 낀 짧은 라틴 문자(약어·외래어)는 한국어로 합친다
+    // 한국어 사이에 낀 짧은 라틴 문자(약어·외래어: MRI, CT, OK)는 한국어로 합친다
     const merged: typeof runs = [];
     runs.forEach((r, i) => {
-      const latinShort = r.side === "fx" && r.words.length <= 2 && /^[\x00-\x7F\s]+$/.test(r.words.join(" ")) && (runs[i - 1]?.side === "ko" || runs[i + 1]?.side === "ko");
+      const latinShort = r.side === "latin" && r.words.length <= 2 && (runs[i - 1]?.side === "ko" || runs[i + 1]?.side === "ko");
       const side = latinShort ? "ko" : r.side;
       const last = merged[merged.length - 1];
       if (last && last.side === side) last.words.push(...r.words); else merged.push({ side, words: [...r.words] });
     });
     return merged.map((r) => {
-      const t = r.words.join(" ").trim();
+      const t = r.words.join(r.side === "cjk" ? "" : " ").trim().replace(/^[\s.,!?。、，？！…'"·-]+/, "");
       return { lang: (r.side === "ko" ? "ko" : detectLang(t, S.current.guestLang) ?? S.current.guestLang) as Lang, text: t };
     }).filter((p) => p.text.replace(/[\s.,!?。、，？！…'"·-]/g, "").length >= (p.lang === "ko" ? 1 : 2));
   };
@@ -388,6 +402,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
       const { segments } = await r.json() as { segments: { speaker: string; text: string }[] };
       const sides: Record<"ko" | "fx", string[]> = { ko: [], fx: [] };
       for (const seg of segments) for (const p of splitByLang(seg.text)) sides[p.lang === "ko" ? "ko" : "fx"].push(p.text);
+      // 외국어 쪽은 지금 손님 언어(또는 가장 많이 나온 언어) 것만 모은다 — 여러 외국어가 섞이면 실시간 쪽 결과를 믿는다
       const size = (t: string) => t.replace(/[\s.,!?。、，？！…'"·-]/g, "").length;
       const fix = (side: "ko" | "fx", offset: number) => {
         const text = stripEcho(sides[side].join(" ").trim());
@@ -410,6 +425,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   // 발화가 끝나면(커밋) 바로 채팅에 원문을 올린다. 통역은 확정본이 오면 뒤따른다.
   const onCommit = useCallback((tid: string, text: string, role: Role, key: string) => {
     const lk = `${key}:${tid}`;
+    if (echoRef.current.on) { if (text) echoRef.current.heard.push(text); setLives((l) => { const c = { ...l }; delete c[lk]; return c; }); return; }
     setLives((l) => { const c = { ...l }; delete c[lk]; return c; });
     room.current?.send("live", { dev: lk, text: "" });
     if (role !== "any" || !text.trim()) return; // 두 기기 모드는 확정본에서 언어를 보고 올린다
@@ -423,6 +439,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   const onFinal = useCallback((turn: FinalTurn, role: Role, key: string) => {
     const lk = `${key}:${turn.id}`;
     const mid = `v-${lk}`;
+    if (echoRef.current.on || turn.started < echoUntil.current) { if (turn.text) echoRef.current.heard.push(turn.text); setLives((l) => { const c = { ...l }; delete c[lk]; return c; }); return; }
     setLives((l) => { const c = { ...l }; delete c[lk]; return c; });
     const clean = turn.text ? stripEcho(turn.text) : "";
     let parts = clean ? splitByLang(clean) : [];
@@ -444,6 +461,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   }, [changeGuestLang, translateMsg, removeMsg, recover]);
 
   const onPartial = useCallback((tid: string, text: string, role: Role, key: string) => {
+    if (echoRef.current.on) return;
     const lang = detectLang(text, S.current.guestLang);
     if (text && ((role === "staff" && lang && lang !== "ko") || (role === "guest" && lang === "ko"))) return;
     const lk = `${key}:${tid}`;
@@ -557,7 +575,8 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
         const key = `${dev.current}-${i}`;
         const l = new Listener(mic, () => ({ guestLang: S.current.guestLang }));
         l.onState = () => refreshListen();
-        l.onLevel = (v) => { levels.current[key] = v; setLevel(Math.max(...Object.values(levels.current))); };
+        l.onLink = (ok) => setSttOk(ok);
+        l.onLevel = (v) => { levels.current[key] = v; if (echoRef.current.on) echoRef.current.peak = Math.max(echoRef.current.peak, v); setLevel(Math.max(...Object.values(levels.current))); };
         l.onPartial = (tid, t) => onPartialRef.current(tid, t, pl.role, key);
         l.onCommit = (tid, t) => onCommitRef.current(tid, t, pl.role, key);
         l.onFinal = (turn) => onFinalRef.current(turn, pl.role, key);
@@ -568,6 +587,7 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
     }
     setEarCount(ears.current.length);
     if (!player.current) player.current = new PcmPlayer(() => ears.current[0]?.mic.ctx ?? null);
+    player.current.warm(); // 통화 경로(에코 제거)를 미리 열어 둔다
     if (!ears.current.length) setMicError(mode === "guest" ? G.micDenied : "마이크를 쓸 수 없습니다. 브라우저 주소창의 마이크 권한을 허용해 주세요.");
     else setMicError(errors.length ? "마이크 하나를 열지 못했습니다. 메뉴 → 마이크 설정을 확인하세요." : null);
     refreshListen();
@@ -590,6 +610,12 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
   }, [started]);
   useEffect(() => () => { for (const e of ears.current) { e.l.close(); e.mic.close(); } }, []);
   useEffect(() => { for (const e of ears.current) e.l.setMuted(muted); }, [muted]);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    setOnline(navigator.onLine);
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
 
   // ---------- 새 손님 (자동 초기화) ----------
   const newGuest = useCallback(() => {
@@ -632,6 +658,28 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
     const s = S.current.session;
     if (s.consent) void fetch("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: s.id, speaker: "staff", kind: "phrase", srcLang: "ko", srcText: p.ko, tgtLang: m.tgtLang, tgtText: t }) });
   }, [interpret, upsertMsg, speak, ensureSession, suggestCard]);
+
+  // 마이크·스피커 점검: 시험 문장을 스피커로 내보내고, 그 소리가 마이크에 다시 들어와 받아써지는지 본다
+  const ECHO_TEXT = "마이크 점검 중입니다. 지금 들리는 이 안내 문장이 다시 받아써지면 스피커 소리가 마이크로 새고 있는 것입니다.";
+  const runEchoTest = useCallback(async () => {
+    if (!player.current || !ears.current.length) { setMicError("마이크가 켜져 있어야 점검할 수 있습니다."); return; }
+    setSheet("echo");
+    setEchoTest({ phase: "running" });
+    player.current.stop(); ttsQueue.current = []; ttsBusy.current = false;
+    echoRef.current = { on: true, heard: [], peak: 0 };
+    const half = halfDuplex;
+    if (half) for (const e of ears.current) e.l.hold(false); // 점검은 듣기 멈춤 없이
+    await player.current.play("echo-test", ECHO_TEXT, "ko");
+    await new Promise((r) => setTimeout(r, 2500)); // 마지막 받아쓰기 결과까지 기다림
+    echoUntil.current = Date.now();
+    echoRef.current.on = false;
+    const pieces = echoRef.current.heard.map((h) => h.trim()).filter(Boolean);
+    const KEYS = ["마이크 점검", "안내 문장", "받아써지면", "스피커 소리가", "새고 있는"];
+    const isEcho = (h: string) => similar(h, ECHO_TEXT) > 0.3 || KEYS.some((k) => h.replace(/\s/g, "").includes(k.replace(/\s/g, "")));
+    const leakedPieces = pieces.filter(isEcho);
+    const other = pieces.filter((h) => !isEcho(h)).join(" ");
+    setEchoTest({ phase: "done", leaked: leakedPieces.length > 0, heard: leakedPieces.join(" "), other, peak: echoRef.current.peak, viaCall: player.current.echoSafe });
+  }, [halfDuplex]);
 
   const callHuman = useCallback((on: boolean) => {
     setHumanNotice(on);
@@ -740,6 +788,9 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
       </main>
 
       {micError && <div className="notice warn">{micError}</div>}
+      {(!online || !sttOk) && started && (
+        <div className="alert-bar urgent"><Icon n="alert" /><span>{!online ? (guestView ? "No internet connection — reconnecting…" : "인터넷이 끊겼습니다. 다시 연결되면 이어서 통역합니다. 그동안 들은 말(최대 약 1분 30초)은 연결되는 대로 받아씁니다.") : (guestView ? "Reconnecting…" : "받아쓰기 서버에 다시 연결하는 중입니다… (말은 계속 녹음하고 있습니다)")}</span></div>
+      )}
       {!guestView && humanAsked && (
         <div className="alert-bar urgent"><Icon n="person" /><span>손님이 <b>사람 통역</b>을 요청했습니다.</span><button className="btn primary sm" onClick={() => setSheet("human")}>통역 연결하기</button><button className="btn ghost sm" onClick={() => setHumanAsked(false)}>닫기</button></div>
       )}
@@ -799,6 +850,32 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
       {sheet === "human" && <HumanSheet services={settings.interpreter_services} noticeOn={humanNotice} onNotice={callHuman} onClose={() => setSheet(null)} />}
       {sheet === "cards" && <CardsSheet cards={cards} onShow={(s) => void show(s)} onClose={() => setSheet(null)} shown={shown} onHide={() => void show(null)} />}
       {sheet === "summary" && <SummarySheet msgs={msgs} guestLang={guestLang} sessionId={session.id} consent={session.consent === true} onClose={() => setSheet(null)} />}
+      {sheet === "echo" && (
+        <Sheet title="마이크·스피커 점검" onClose={() => setSheet(null)}>
+          {echoTest?.phase !== "done" ? (
+            <p className="muted"><span className="dots"><i /><i /><i /></span> 시험 문장을 스피커로 틀고 마이크에 다시 들어오는지 확인하는 중입니다. 잠시 조용히 해 주세요…</p>
+          ) : (
+            <div className="echo-result">
+              <p className={`echo-verdict ${echoTest.leaked ? "bad" : "ok"}`}>{echoTest.leaked ? "⚠ 스피커 소리가 마이크로 들어옵니다" : "✓ 스피커 소리가 마이크로 들어오지 않습니다"}</p>
+              <ul>
+                <li>에코 제거 경로: {echoTest.viaCall ? "켜짐 (통화 경로로 재생 — 브라우저가 스피커 소리를 지웁니다)" : "꺼짐 (이 브라우저는 통화 경로를 못 열었습니다)"}</li>
+                <li>시험 중 마이크 최대 음량: {Math.round(echoTest.peak * 1000) / 10}</li>
+                {echoTest.heard && <li>다시 받아써진 시험 문장: “{echoTest.heard.slice(0, 80)}”</li>}
+                {echoTest.other && <li>점검 중 다른 소리(사람 말 등)도 들렸습니다: “{echoTest.other.slice(0, 60)}” — 조용할 때 다시 점검하면 더 정확합니다.</li>}
+              </ul>
+              {echoTest.leaked ? (
+                <p className="muted">스피커 볼륨을 낮추거나, 마이크를 사람 쪽으로 가까이·스피커에서 멀리 두세요. 마이크를 직원용·손님용 두 개로 쓰면 가장 좋습니다. 그래도 새면 메뉴의 <b>통역 음성 중 듣기 멈춤</b>을 켜세요.</p>
+              ) : (
+                <p className="muted">이대로 쓰시면 됩니다. 통역 음성이 나오는 중에도 계속 듣습니다.</p>
+              )}
+              <div className="sheet-actions">
+                <button className="btn ghost" onClick={() => void runEchoTest()}>다시 점검</button>
+                {echoTest.leaked && !halfDuplex && <button className="btn primary" onClick={() => { setHalfDuplex(true); store.set("mb.halfDuplex", "1"); setSheet(null); }}>듣기 멈춤 켜기</button>}
+              </div>
+            </div>
+          )}
+        </Sheet>
+      )}
       {sheet === "mics" && <MicSheet mode={mode} onApply={() => { setSheet(null); void buildEars(); }} onClose={() => setSheet(null)} />}
       {sheet === "lang" && (
         <Sheet title={guestView ? "Language" : "손님 언어 (말하면 자동으로 바뀝니다)"} onClose={() => setSheet(null)}>
@@ -816,6 +893,11 @@ function Conversation({ mode, room: roomCode, boot, onExit }: { mode: Mode; room
           <div className="menu-list">
             {mode === "desk" && <button className="menu-item" onClick={() => setSheet("connect")}>손님 화면 연결 (QR·코드)</button>}
             <button className="menu-item" onClick={() => setSheet("mics")}>🎙 마이크 설정{mode === "solo" ? " (직원·손님 마이크 따로 쓰기)" : ""}</button>
+            <button className="menu-item" onClick={() => void runEchoTest()}>🔊 마이크·스피커 점검 (스피커 소리가 새는지)</button>
+            <label className="menu-item menu-toggle">
+              <span>통역 음성 중 듣기 멈춤<small>스피커 소리가 마이크로 심하게 샐 때만 켜세요. 켜면 통역 음성이 나오는 동안의 말은 받아쓰지 않습니다.</small></span>
+              <input type="checkbox" className="switch" checked={halfDuplex} onChange={(e) => { setHalfDuplex(e.target.checked); store.set("mb.halfDuplex", e.target.checked ? "1" : "0"); }} />
+            </label>
             <button className="menu-item" onClick={() => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); setSheet(null); }}>전체화면 켜기/끄기</button>
             {!guestView && <a className="menu-item" href="/admin">관리자 화면 (용어집·안내 자료·기록·설정)</a>}
             <button className="menu-item" onClick={() => { for (const e of ears.current) { e.l.close(); e.mic.close(); } onExit(); }}>화면 모드 바꾸기</button>
